@@ -1,0 +1,62 @@
+"Phrases"
+{
+	"SourceBridge.System.Retrying"
+	{
+		"en" "Retrying in %d seconds..."
+		"es" "Reintentando en %d segundos..."
+	}
+
+	"SourceBridge.System.ConnectionFailed"
+	{
+		"en" "Connection failed."
+		"es" "La conexión ha fallado."
+	}
+
+	"SourceBridge.System.Error"
+	{
+		"en" "An error has occured: %s."
+		"es" "Un error ha ocurrido: %s."
+	}
+
+	"SourceBridge.API.Superceded"
+	{
+		"en" "A plugin prevented the incoming message from printing: %s"
+		"es" "Un plugin evitó que el siguiente mensaje se enviara: %s"
+	}
+
+	"SourceBridge.Message.Joined"
+	{
+		"en" "%N joined the game."
+		"es" "%N se ha unido al servidor."
+	}
+
+	"SourceBridge.Message.Left"
+	{
+		"en" "%N has left the game."
+		"es" "%N ha abandonado el servidor."
+	}
+
+	"SourceBridge.Message.NewMap"
+	{
+		"en" "Map changed to %s."
+		"es" "El mapa fue cambiado a %s."
+	}
+
+	"SourceBridge.Message.Failed"
+	{
+		"en" "Message failed to sent to the bridge."
+		"es" "El mensaje no se ha podido enviar al puente."
+	}
+
+	"SourceBridge.Message.Invalid"
+	{
+		"en" "Invalid message arrived, ignoring."
+		"es" "Llegó un mensaje no valido, ignorando."
+	}
+
+	"SourceBridge.Message.NotPrinted"
+	{
+		"en" "A message arrived, but it was marked as a system message, thus it will not be printed to the players."
+		"es" "Un mensaje llegó, pero fue marcado como mensaje de sistema, por lo que no será mostrado a los jugadores."
+	}
+}
