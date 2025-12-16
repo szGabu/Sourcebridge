@@ -1,21 +1,9 @@
 #include <sourcemod>
 #include <ripext>
 #include <multicolors>
+#include <sourcebridge_consts>
 
 #pragma semicolon 1
-
-#define PLUGIN_NAME 				"Sourcebridge"
-#define PLUGIN_AUTHOR 				"szGabu"
-#define PLUGIN_DESCRIPTION    		"Allows chat connectivity between SRCDS and a Matterbridge instance"
-#define PLUGIN_VERSION 				"25w43a"
-#define PLUGIN_WEBSITE 				"https://github.com/szGabu/Sourcebridge/"
-
-#define BRIDGE_MAX_MESSAGE_LENGTH   1024
-#define BRIDGE_MAX_URL_LENGTH       512
-#define BRIDGE_MAX_TOKEN_LENGTH     64
-#define BRIDGE_MAX_GATEWAY_LENGTH   64
-#define BRIDGE_MAX_DOMAIN_LENGTH    128
-#define BRIDGE_MAX_PORT_LENGTH      8
 
 #define DEBUG                       false
 
@@ -30,6 +18,7 @@ ConVar g_cvarIncoming;
 ConVar g_cvarOutgoing;
 ConVar g_cvarOutgoing_SystemName;
 ConVar g_cvarOutgoing_SystemAvatarUrl;
+ConVar g_cvarOutgoing_Chat_Mode;
 ConVar g_cvarOutgoing_Chat_ZeroifyAtSign;
 ConVar g_cvarOutgoing_IgnoreBots;
 ConVar g_cvarOutgoing_IgnoreSourceTV;
@@ -40,8 +29,8 @@ ConVar g_cvarOutgoing_JoinQuit_ShowCount;
 ConVar g_cvarRetry_Delay;
 
 bool g_bEnabled = false;
-char g_szBridgeProtocol[BRIDGE_MAX_URL_LENGTH];
-char g_szBridgeHost[BRIDGE_MAX_URL_LENGTH];
+char g_szBridgeProtocol[TARGET_URL_LENGTH];
+char g_szBridgeHost[TARGET_URL_LENGTH];
 int g_iBridgePort;
 bool g_bAllowIncoming = false;
 bool g_bAllowOutgoing = false;
@@ -53,13 +42,13 @@ bool g_bOutgoingQuit = false;
 bool g_bOutgoingDisplayMap = false;
 bool g_bOutgoingJoinQuitCount = false;
 float g_fRetryDelay = 0.0;
-char g_szIncomingUrl[BRIDGE_MAX_URL_LENGTH];
-char g_szOutgoingUrl[BRIDGE_MAX_URL_LENGTH];
-char g_szBridgeGateway[BRIDGE_MAX_GATEWAY_LENGTH];
-char g_szBridgeToken[BRIDGE_MAX_TOKEN_LENGTH];
-char g_szSteamToken[BRIDGE_MAX_TOKEN_LENGTH];
-char g_szPlayerAvatar[MAXPLAYERS+1][BRIDGE_MAX_URL_LENGTH];
-char g_szSystemAvatar[BRIDGE_MAX_URL_LENGTH];
+char g_szIncomingUrl[TARGET_URL_LENGTH];
+char g_szOutgoingUrl[TARGET_URL_LENGTH];
+char g_szBridgeGateway[MAX_NAME_LENGTH];
+char g_szBridgeToken[TOKEN_LENGTH];
+char g_szSteamToken[TOKEN_LENGTH];
+char g_szPlayerAvatar[MAXPLAYERS+1][TARGET_URL_LENGTH];
+char g_szSystemAvatar[TARGET_URL_LENGTH];
 char g_szSystemName[MAX_NAME_LENGTH];
 
 Handle g_hTimer = INVALID_HANDLE;
@@ -70,11 +59,11 @@ bool g_bIsProxy[MAXPLAYERS+1] = { false, ... };
 
 public Plugin:myinfo =
 {
-	name 			= PLUGIN_NAME,
-	author 			= PLUGIN_AUTHOR,
-	description 	= PLUGIN_DESCRIPTION,
-	version 		= PLUGIN_VERSION,
-	url 			= PLUGIN_WEBSITE
+	name 			= SOURCEBRIDGE_PLUGIN_NAME,
+	author 			= SOURCEBRIDGE_PLUGIN_AUTHOR,
+	description 	= SOURCEBRIDGE_PLUGIN_DESCRIPTION,
+	version 		= SOURCEBRIDGE_PLUGIN_VERSION,
+	url 			= SOURCEBRIDGE_PLUGIN_WEBSITE
 };
 
 public OnPluginStart()
@@ -87,27 +76,28 @@ public OnPluginStart()
 
     LoadTranslations("sourcebridge.phrases");
 
-    g_cvarEnabled                       = CreateConVar("sm_sourcebridge_enabled",                   "1",            "Enable Sourcebridge.",                                                                                                                                                 FCVAR_NONE,                         true, 0.0, true, 1.0);
-    g_cvarBridgeProtocol                = CreateConVar("sm_sourcebridge_protocol",                  "http",         "Protocol of your Matterbridge instance (http/https).\nIt takes effect after restart.",                                                                                 FCVAR_NONE);
-    g_cvarBridgeHost                    = CreateConVar("sm_sourcebridge_host",                      "localhost",    "Domain of where your Matterbridge instance is hosted.\nIt takes effect after restart.",                                                                                FCVAR_NONE);
-    g_cvarBridgePort                    = CreateConVar("sm_sourcebridge_port",                      "1337",         "Port on where your Matterbridge instance is running.\nIt takes effect after restart.",                                                                                 FCVAR_NONE,                         true, 0.0, true, 65535.0);
-    g_cvarBridgeGateway                 = CreateConVar("sm_sourcebridge_gateway",                   szGameName,     "Matterbridge gateway on where Sourcebridge should connect to.\nIt takes effect after restart.",                                                                        FCVAR_PROTECTED | FCVAR_UNLOGGED);
-    g_cvarBridgeToken                   = CreateConVar("sm_sourcebridge_token",                     "",             "Token of your Matterbridge gateway.\nIt takes effect after restart.",                                                                                                  FCVAR_PROTECTED | FCVAR_UNLOGGED);
-    g_cvarSteamToken                    = CreateConVar("sm_sourcebridge_steam_token",               "",             "Token for Steam API queries. Required for player avatars.\nIt takes effect after restart.",                                                                            FCVAR_PROTECTED | FCVAR_UNLOGGED);
-    g_cvarIncoming                      = CreateConVar("sm_sourcebridge_incoming",                  "1",            "Define whether Sourcebridge should print incoming messages.",                                                                                                          FCVAR_NONE,                         true, 0.0, true, 1.0);
-    g_cvarOutgoing                      = CreateConVar("sm_sourcebridge_outgoing",                  "1",            "Define whether Sourcebridge should send server chat messages.",                                                                                                        FCVAR_NONE,                         true, 0.0, true, 1.0);
-    g_cvarOutgoing_SystemName           = CreateConVar("sm_sourcebridge_outgoing_system_name",      szServerName,   "For outgoing messages. The name of system messages whenever they get send to the Matterbridge instance (join/leaves, kills, etc).\nIt takes effect after restart.",    FCVAR_NONE);
-    g_cvarOutgoing_SystemAvatarUrl      = CreateConVar("sm_sourcebridge_outgoing_system_avatar",    "",             "For outgoing messages. URL pointing to the avatar system messages should use.\nIt takes effect after restart.",                                                        FCVAR_PROTECTED | FCVAR_UNLOGGED);
-    g_cvarOutgoing_Chat_ZeroifyAtSign   = CreateConVar("sm_sourcebridge_outgoing_chat_zwsp_at",     "1",            "For outgoing messages. Define whether the plugin should add a zero-width space after the @ sign in the messages.",                                                     FCVAR_NONE,                         true, 0.0, true, 1.0);
-    g_cvarOutgoing_IgnoreBots           = CreateConVar("sm_sourcebridge_outgoing_ignore_bots",      "1",            "For outgoing messages. For messages and events, anything coming from bots will be ignored.",                                                                           FCVAR_NONE,                         true, 0.0, true, 1.0);
-    g_cvarOutgoing_IgnoreSourceTV       = CreateConVar("sm_sourcebridge_outgoing_ignore_sourcetv",  "1",            "For outgoing messages. For messages and events, anything coming from a Source TV proxy will be ignored.",                                                              FCVAR_NONE,                         true, 0.0, true, 1.0);
-    g_cvarOutgoing_Join                 = CreateConVar("sm_sourcebridge_outgoing_join",             "1",            "For outgoing messages. Define whether the plugin should output join messages.",                                                                                        FCVAR_NONE,                         true, 0.0, true, 1.0);
-    g_cvarOutgoing_Quit                 = CreateConVar("sm_sourcebridge_outgoing_quit",             "1",            "For outgoing messages. Define whether the plugin should output leave messages.",                                                                                       FCVAR_NONE,                         true, 0.0, true, 1.0);
-    g_cvarOutgoing_DisplayMap           = CreateConVar("sm_sourcebridge_outgoing_display_map",      "1",            "For outgoing messages. Define whether the plugin should output the map name at the start of the game.",                                                                FCVAR_NONE,                         true, 0.0, true, 1.0);
-    g_cvarOutgoing_JoinQuit_ShowCount   = CreateConVar("sm_sourcebridge_outgoing_joinquit_count",   "1",            "For outgoing messages. Display playercount on each Join/Quit message. No effect if both sm_sourcebridge_outgoing_quit and sm_sourcebridge_outgoing_join are 0.",       FCVAR_NONE,                         true, 0.0, true, 1.0);
-    g_cvarRetry_Delay                   = CreateConVar("sm_sourcebridge_retry_delay",               "3",            "Define how much Sourcebridge should wait before querying new incoming messages.\nIt takes effect after restart.",                                                      FCVAR_NONE,                         true, 0.0);
+    g_cvarEnabled                       = CreateConVar("sm_sourcebridge_enabled",                   "1",                            "Enable Sourcebridge.",                                                                                                                                                 FCVAR_NONE,                         true, 0.0, true, 1.0);
+    g_cvarBridgeProtocol                = CreateConVar("sm_sourcebridge_protocol",                  "http",                         "Protocol of your Matterbridge instance (http/https).\nIt takes effect after restart.",                                                                                 FCVAR_NONE);
+    g_cvarBridgeHost                    = CreateConVar("sm_sourcebridge_host",                      "localhost",                    "Domain of where your Matterbridge instance is hosted.\nIt takes effect after restart.",                                                                                FCVAR_NONE);
+    g_cvarBridgePort                    = CreateConVar("sm_sourcebridge_port",                      "1337",                         "Port on where your Matterbridge instance is running.\nIt takes effect after restart.",                                                                                 FCVAR_NONE,                         true, 0.0, true, 65535.0);
+    g_cvarBridgeGateway                 = CreateConVar("sm_sourcebridge_gateway",                   szGameName,                     "Matterbridge gateway on where Sourcebridge should connect to.\nIt takes effect after restart.",                                                                        FCVAR_PROTECTED | FCVAR_UNLOGGED);
+    g_cvarBridgeToken                   = CreateConVar("sm_sourcebridge_token",                     "",                             "Token of your Matterbridge gateway.\nIt takes effect after restart.",                                                                                                  FCVAR_PROTECTED | FCVAR_UNLOGGED);
+    g_cvarSteamToken                    = CreateConVar("sm_sourcebridge_steam_token",               "",                             "Token for Steam API queries. Required for player avatars.\nIt takes effect after restart.",                                                                            FCVAR_PROTECTED | FCVAR_UNLOGGED);
+    g_cvarIncoming                      = CreateConVar("sm_sourcebridge_incoming",                  "1",                            "Define whether Sourcebridge should print incoming messages.",                                                                                                          FCVAR_NONE,                         true, 0.0, true, 1.0);
+    g_cvarOutgoing                      = CreateConVar("sm_sourcebridge_outgoing",                  "1",                            "Define whether Sourcebridge should send server chat messages.",                                                                                                        FCVAR_NONE,                         true, 0.0, true, 1.0);
+    g_cvarOutgoing_SystemName           = CreateConVar("sm_sourcebridge_outgoing_system_name",      szServerName,                   "For outgoing messages. The name of system messages whenever they get send to the Matterbridge instance (join/leaves, kills, etc).\nIt takes effect after restart.",    FCVAR_NONE);
+    g_cvarOutgoing_SystemAvatarUrl      = CreateConVar("sm_sourcebridge_outgoing_system_avatar",    "",                             "For outgoing messages. URL pointing to the avatar system messages should use.\nIt takes effect after restart.",                                                        FCVAR_PROTECTED | FCVAR_UNLOGGED);
+    g_cvarOutgoing_Chat_Mode            = CreateConVar("sm_sourcebridge_outgoing_chat_mode",        "1",                            "For outgoing messages. Define the chat mode, it's a bitwise value representing all chat (1) or team chat (2).",                                                        FCVAR_NONE,                         true, 0.0, true, 3.0);
+    g_cvarOutgoing_Chat_ZeroifyAtSign   = CreateConVar("sm_sourcebridge_outgoing_chat_zwsp_at",     "1",                            "For outgoing messages. Define whether the plugin should add a zero-width space after the @ sign in the messages.",                                                     FCVAR_NONE,                         true, 0.0, true, 1.0);
+    g_cvarOutgoing_IgnoreBots           = CreateConVar("sm_sourcebridge_outgoing_ignore_bots",      "1",                            "For outgoing messages. For messages and events, anything coming from bots will be ignored.",                                                                           FCVAR_NONE,                         true, 0.0, true, 1.0);
+    g_cvarOutgoing_IgnoreSourceTV       = CreateConVar("sm_sourcebridge_outgoing_ignore_sourcetv",  "1",                            "For outgoing messages. For messages and events, anything coming from a Source TV proxy will be ignored.",                                                              FCVAR_NONE,                         true, 0.0, true, 1.0);
+    g_cvarOutgoing_Join                 = CreateConVar("sm_sourcebridge_outgoing_join",             "1",                            "For outgoing messages. Define whether the plugin should output join messages.",                                                                                        FCVAR_NONE,                         true, 0.0, true, 1.0);
+    g_cvarOutgoing_Quit                 = CreateConVar("sm_sourcebridge_outgoing_quit",             "1",                            "For outgoing messages. Define whether the plugin should output leave messages.",                                                                                       FCVAR_NONE,                         true, 0.0, true, 1.0);
+    g_cvarOutgoing_DisplayMap           = CreateConVar("sm_sourcebridge_outgoing_display_map",      "1",                            "For outgoing messages. Define whether the plugin should output the map name at the start of the game.",                                                                FCVAR_NONE,                         true, 0.0, true, 1.0);
+    g_cvarOutgoing_JoinQuit_ShowCount   = CreateConVar("sm_sourcebridge_outgoing_joinquit_count",   "1",                            "For outgoing messages. Display playercount on each Join/Quit message. No effect if both sm_sourcebridge_outgoing_quit and sm_sourcebridge_outgoing_join are 0.",       FCVAR_NONE,                         true, 0.0, true, 1.0);
+    g_cvarRetry_Delay                   = CreateConVar("sm_sourcebridge_retry_delay",               "3",                            "Define how much Sourcebridge should wait before querying new incoming messages.\nIt takes effect after restart.",                                                      FCVAR_NONE,                         true, 0.0);
 
-    CreateConVar(							           "sm_sourcebridge_version",		            PLUGIN_VERSION,	"Sourcebridge version.",                                                                                                                                                FCVAR_NOTIFY|FCVAR_DONTRECORD);
+    CreateConVar(							           "sm_sourcebridge_version",		            SOURCEBRIDGE_PLUGIN_VERSION,	"Sourcebridge version.",                                                                                                                                                FCVAR_NOTIFY|FCVAR_DONTRECORD);
 
     //Execute the config file
     AutoExecConfig(true, "sourcebridge");
@@ -126,10 +116,10 @@ public void OnConfigsExecuted()
 public void OnMapStart()
 {
     if(g_bInitialized && g_bOutgoingDisplayMap)
-        SendCurrentMap();
+        CreateTimer(5.0, Timer_SendCurrentMap);
 }
 
-void SendCurrentMap()
+public Action Timer_SendCurrentMap(Handle timer, any param)
 {
     if(GetClientCount(false) > 0)
     {
@@ -138,6 +128,8 @@ void SendCurrentMap()
         Format(szMessage, sizeof(szMessage), "%T", "SourceBridge.Message.NewMap", LANG_SERVER, sMapname);
         SendMessageRest(g_szSystemName, szMessage, g_szSystemAvatar);
     }
+
+    return Plugin_Stop;
 }
 
 void CacheConvars()
@@ -208,7 +200,7 @@ public void OnMessagesReceived(HTTPResponse hRawResponse, any uValue)
         for(int x = 0; x < hJsonResponse.Length;x++)
         {
             JSONObject hJsonMessage = view_as<JSONObject>(hJsonResponse.Get(x));
-            char szUsername[MAX_NAME_LENGTH], szText[BRIDGE_MAX_MESSAGE_LENGTH];
+            char szUsername[MAX_NAME_LENGTH], szText[MESSAGE_LENGTH];
 
             hJsonMessage.GetString("username", szUsername, sizeof(szUsername));
             hJsonMessage.GetString("text", szText, sizeof(szText));
@@ -231,7 +223,13 @@ public void OnMessagesReceived(HTTPResponse hRawResponse, any uValue)
 
 public Action OnClientSayCommand(int iClient, const char[] szCommand, const char[] szArgs)
 {
-    if(!g_bInitialized)
+    if(!g_bInitialized || g_cvarOutgoing_Chat_Mode.IntValue == 0)
+        return Plugin_Continue;
+
+    if(g_cvarOutgoing_Chat_Mode.IntValue & CHAT_TYPE_ALL == 0 && !StrEqual(szCommand, "say", true))
+        return Plugin_Continue;
+
+    if(g_cvarOutgoing_Chat_Mode.IntValue & CHAT_TYPE_TEAM == 0 && !StrEqual(szCommand, "say_team", true))
         return Plugin_Continue;
 
     if(g_bAllowOutgoing)
@@ -239,7 +237,7 @@ public Action OnClientSayCommand(int iClient, const char[] szCommand, const char
         #if DEBUG
         PrintToServer("[DEBUG] %s::OnClientSayCommand() - I want to send %N's message to the bridge: %s.", __BINARY_NAME__, iClient, szArgs);
         #endif
-        char szUsername[MAX_NAME_LENGTH], szText[BRIDGE_MAX_MESSAGE_LENGTH];
+        char szUsername[MAX_NAME_LENGTH], szText[MESSAGE_LENGTH];
         GetClientName(iClient, szUsername, sizeof(szUsername));
         strcopy(szText, sizeof(szText), szArgs);
         if(g_bOutgoingChatZeroifyAtSign)
@@ -271,7 +269,7 @@ public void OnClientAuthorized(int iClient, const char[] szAuth)
     {
         if(strlen(g_szSteamToken) > 0)
         {
-            char szApiUrl[BRIDGE_MAX_URL_LENGTH], sSteamId64[MAX_NAME_LENGTH];
+            char szApiUrl[TARGET_URL_LENGTH], sSteamId64[MAX_NAME_LENGTH];
             GetClientAuthId(iClient, AuthId_SteamID64, sSteamId64, sizeof(sSteamId64), true);
             Format(szApiUrl, sizeof(szApiUrl), "http://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=%s&steamids=%s", g_szSteamToken, sSteamId64);
             HTTPRequest http_hSteamReq = new HTTPRequest(szApiUrl); 
