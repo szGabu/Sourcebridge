@@ -226,10 +226,10 @@ public Action OnClientSayCommand(int iClient, const char[] szCommand, const char
     if(!g_bInitialized || g_cvarOutgoing_Chat_Mode.IntValue == 0)
         return Plugin_Continue;
 
-    if(g_cvarOutgoing_Chat_Mode.IntValue & CHAT_TYPE_ALL && !StrEqual(szCommand, "say", true))
+    if(StrEqual(szCommand, "say", true) && !(g_cvarOutgoing_Chat_Mode.IntValue & CHAT_TYPE_ALL))
         return Plugin_Continue;
-
-    if(g_cvarOutgoing_Chat_Mode.IntValue & CHAT_TYPE_TEAM && !StrEqual(szCommand, "say_team", true))
+        
+    if(StrEqual(szCommand, "say_team", true) && !(g_cvarOutgoing_Chat_Mode.IntValue & CHAT_TYPE_TEAM))
         return Plugin_Continue;
 
     if(g_bAllowOutgoing)
