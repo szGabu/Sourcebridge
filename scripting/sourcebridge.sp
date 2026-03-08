@@ -51,11 +51,20 @@ char g_szPlayerAvatar[MAXPLAYERS+1][TARGET_URL_LENGTH];
 char g_szSystemAvatar[TARGET_URL_LENGTH];
 char g_szSystemName[MAX_NAME_LENGTH];
 
-Handle g_hTimer = INVALID_HANDLE;
+Handle g_hReadMessagesFromBridgeTimer = INVALID_HANDLE;
+Handle g_hMapStartTimer = INVALID_HANDLE;
+
+enum ClientType
+{
+    CLIENT_TYPE_INVALID = -1,
+    CLIENT_TYPE_HUMAN = 0,
+    CLIENT_TYPE_BOT = 1,
+    CLIENT_TYPE_SOURCETV_PROXY = 2 
+}
 
 bool g_bInitialized = false;
-bool g_bIsBot[MAXPLAYERS+1] = { false, ... };
-bool g_bIsProxy[MAXPLAYERS+1] = { false, ... };
+ClientType g_iClientTypes[MAXPLAYERS+1] = { CLIENT_TYPE_INVALID, ... }; 
+bool g_bClientSuccessfullyJoined[MAXPLAYERS+1] = { false, ... };
 
 public Plugin:myinfo =
 {
@@ -97,7 +106,7 @@ public OnPluginStart()
     g_cvarOutgoing_JoinQuit_ShowCount   = CreateConVar("sm_sourcebridge_outgoing_joinquit_count",   "1",                            "For outgoing messages. Display playercount on each Join/Quit message. No effect if both sm_sourcebridge_outgoing_quit and sm_sourcebridge_outgoing_join are 0.",       FCVAR_NONE,                         true, 0.0, true, 1.0);
     g_cvarRetry_Delay                   = CreateConVar("sm_sourcebridge_retry_delay",               "3",                            "Define how much Sourcebridge should wait before querying new incoming messages.\nIt takes effect after restart.",                                                      FCVAR_NONE,                         true, 0.0);
 
-    CreateConVar(							           "sm_sourcebridge_version",		            SOURCEBRIDGE_PLUGIN_VERSION,	"Sourcebridge version.",                                                                                                                                                FCVAR_NOTIFY|FCVAR_DONTRECORD);
+    CreateConVar(							           "sm_sourcebridge_version",		            SOURCEBRIDGE_PLUGIN_VERSION,	"Sourcebridge version.",                                                                                                                                                FCVAR_NOTIFY | FCVAR_DONTRECORD);
 
     //Execute the config file
     AutoExecConfig(true, "sourcebridge");
@@ -108,24 +117,25 @@ public void OnConfigsExecuted()
     CacheConvars();
 
     if(g_bEnabled)
-        g_hTimer = CreateTimer(g_fRetryDelay, ReadMessagesFromBridge, _, TIMER_REPEAT);
+        g_hReadMessagesFromBridgeTimer = CreateTimer(g_fRetryDelay, ReadMessagesFromBridge, _, TIMER_REPEAT);
 
     g_bInitialized = true;
 }
 
 public void OnMapStart()
 {
-    if(g_bInitialized && g_bOutgoingDisplayMap)
-        CreateTimer(5.0, Timer_SendCurrentMap);
+    if(g_bInitialized && g_bOutgoingDisplayMap && g_hMapStartTimer != INVALID_HANDLE)
+        g_hMapStartTimer = CreateTimer(5.0, Timer_SendCurrentMap);
 }
 
 public Action Timer_SendCurrentMap(Handle timer, any param)
 {
+    g_hMapStartTimer = INVALID_HANDLE;
     if(GetClientCount(false) > 0)
     {
-        char szMessage[MAX_MESSAGE_LENGTH], sMapname[MAX_NAME_LENGTH];
-        GetCurrentMap(sMapname, sizeof(sMapname));
-        Format(szMessage, sizeof(szMessage), "%T", "SourceBridge.Message.NewMap", LANG_SERVER, sMapname);
+        char szMessage[MAX_MESSAGE_LENGTH], szMapname[MAX_NAME_LENGTH];
+        GetCurrentMap(szMapname, sizeof(szMapname));
+        Format(szMessage, sizeof(szMessage), "%T", "SourceBridge.Message.NewMap", LANG_SERVER, szMapname);
         SendMessageRest(g_szSystemName, szMessage, g_szSystemAvatar);
     }
 
@@ -157,7 +167,7 @@ void CacheConvars()
     GetConVarString(g_cvarOutgoing_SystemName, g_szSystemName, sizeof(g_szSystemName));
 
     //once cached, delete current task
-    delete g_hTimer;
+    delete g_hReadMessagesFromBridgeTimer;
 }
 
 public Action ReadMessagesFromBridge(Handle timer, any param)
@@ -259,28 +269,20 @@ public Action OnClientSayCommand(int iClient, const char[] szCommand, const char
 
 public void OnClientConnected(int iClient)
 {
-    g_bIsBot[iClient] = IsFakeClient(iClient);
-    g_bIsProxy[iClient] = IsClientSourceTV(iClient);
+    if(IsFakeClient(iClient))
+        g_iClientTypes[iClient] = CLIENT_TYPE_BOT;
+    else if(IsClientSourceTV(iClient))
+        g_iClientTypes[iClient] = CLIENT_TYPE_SOURCETV_PROXY;
+    else
+        g_iClientTypes[iClient] = CLIENT_TYPE_HUMAN;
 }
 
-public void OnClientAuthorized(int iClient, const char[] szAuth)
+public void OnClientPutInServer(int iClient)
 {
-    if(!g_bIsBot[iClient])
+    if(g_bAllowOutgoing && g_bOutgoingJoin && AllowMessageOfClient(iClient))
     {
-        if(strlen(g_szSteamToken) > 0)
-        {
-            char szApiUrl[TARGET_URL_LENGTH], sSteamId64[MAX_NAME_LENGTH];
-            GetClientAuthId(iClient, AuthId_SteamID64, sSteamId64, sizeof(sSteamId64), true);
-            Format(szApiUrl, sizeof(szApiUrl), "http://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=%s&steamids=%s", g_szSteamToken, sSteamId64);
-            HTTPRequest http_hSteamReq = new HTTPRequest(szApiUrl); 
-            http_hSteamReq.Get(OnPlayerSummaries, iClient);
-        }
-    }
-    else
-        g_szPlayerAvatar[iClient] = "";
+        g_bClientSuccessfullyJoined[iClient] = true;
 
-    if(g_bAllowOutgoing && g_bOutgoingJoin && (!g_bIsBot[iClient] && !g_bIsProxy[iClient] || (g_bIsBot[iClient] && !g_bOutgoingIgnoreBots) || (g_bIsProxy[iClient] && !g_bOutgoingIgnoreSourceTV)))
-    {
         char szMessage[MAX_MESSAGE_LENGTH];
         Format(szMessage, sizeof(szMessage), "%T", "SourceBridge.Message.Joined", LANG_SERVER, iClient);
 
@@ -295,10 +297,29 @@ public void OnClientAuthorized(int iClient, const char[] szAuth)
     }
 }
 
+public void OnClientAuthorized(int iClient, const char[] szAuth)
+{
+    if(g_iClientTypes[iClient] == CLIENT_TYPE_HUMAN)
+    {
+        if(strlen(g_szSteamToken) > 0)
+        {
+            char szApiUrl[TARGET_URL_LENGTH], sSteamId64[MAX_NAME_LENGTH];
+            GetClientAuthId(iClient, AuthId_SteamID64, sSteamId64, sizeof(sSteamId64), true);
+            Format(szApiUrl, sizeof(szApiUrl), "http://api.steampowered.com/ISteamUser/GetPlayerSummaries/v0002/?key=%s&steamids=%s", g_szSteamToken, sSteamId64);
+            HTTPRequest http_hSteamReq = new HTTPRequest(szApiUrl); 
+            http_hSteamReq.Get(OnPlayerSummaries, iClient);
+        }
+    }
+    else
+        g_szPlayerAvatar[iClient] = "";
+}
+
 public void OnClientDisconnect(int iClient)
 {
-    if(g_bAllowOutgoing && g_bOutgoingQuit && ( (!g_bIsBot[iClient] && !g_bIsProxy[iClient]) || (g_bIsBot[iClient] && !g_bOutgoingIgnoreBots) || (g_bIsProxy[iClient] && !g_bOutgoingIgnoreSourceTV) ) )
+    if(g_bAllowOutgoing && g_bOutgoingQuit && AllowMessageOfClient(iClient) && g_bClientSuccessfullyJoined[iClient])
     {
+        g_bClientSuccessfullyJoined[iClient] = false;
+
         char szMessage[MAX_MESSAGE_LENGTH];
         Format(szMessage, sizeof(szMessage), "%T", "SourceBridge.Message.Left", LANG_SERVER, iClient);
 
@@ -311,6 +332,8 @@ public void OnClientDisconnect(int iClient)
 
         SendMessageRest(g_szSystemName, szMessage, g_szSystemAvatar);
     }
+
+    g_iClientTypes[iClient] = CLIENT_TYPE_INVALID;
 }
 
 public void OnPlayerSummaries(HTTPResponse hRawResponse, any iClient)
@@ -406,4 +429,16 @@ stock int GetCurrentPlayers()
     }
 
     return iRetVal;
+}
+
+stock bool AllowMessageOfClient(int iClient)
+{
+    if(g_iClientTypes[iClient] == CLIENT_TYPE_HUMAN)
+        return true;
+    else if(g_iClientTypes[iClient] == CLIENT_TYPE_BOT)
+        return !g_bOutgoingIgnoreBots;
+    else if(g_iClientTypes[iClient] == CLIENT_TYPE_SOURCETV_PROXY)
+        return !g_bOutgoingIgnoreSourceTV;
+
+    return false;
 }
