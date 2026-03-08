@@ -124,12 +124,23 @@ public void OnConfigsExecuted()
 
 public void OnMapStart()
 {
-    if(g_bInitialized && g_bOutgoingDisplayMap && g_hMapStartTimer != INVALID_HANDLE)
+    #if DEBUG
+    PrintToServer("[DEBUG] %s::OnMapStart() - Called.", __BINARY_NAME__);
+    #endif
+    if(g_bInitialized && g_bOutgoingDisplayMap && g_hMapStartTimer == INVALID_HANDLE)
+    {
+        #if DEBUG
+        PrintToServer("[DEBUG] %s::OnMapStart() - Generating Timer_SendCurrentMap timer in 5 seconds.", __BINARY_NAME__);
+        #endif
         g_hMapStartTimer = CreateTimer(5.0, Timer_SendCurrentMap);
+    }
 }
 
 public Action Timer_SendCurrentMap(Handle timer, any param)
 {
+    #if DEBUG
+    PrintToServer("[DEBUG] %s::Timer_SendCurrentMap() - Called. Client Count: %d", __BINARY_NAME__, GetClientCount(false));
+    #endif
     g_hMapStartTimer = INVALID_HANDLE;
     if(GetClientCount(false) > 0)
     {
